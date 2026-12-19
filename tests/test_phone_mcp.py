@@ -11,8 +11,8 @@ import sys
 import tempfile
 import unittest
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "hermes"))
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "bridge"))
 from lx04_relay import launch
 from start_xiaohe_phone import config, serve_relay
 from xiaohe_control_bridge import ControlBridge, digest, encoded, frame, verify, write_frame
@@ -295,7 +295,7 @@ class StdioTransport(unittest.IsolatedAsyncioTestCase):
     async def test_real_sdk_initialize_list_call(self):
         with tempfile.TemporaryDirectory() as t:
             proc = await asyncio.create_subprocess_exec(
-                sys.executable, "-B", str(ROOT / "hermes" / "xiaohe_phone_mcp.py"),
+                sys.executable, "-B", str(ROOT / "bridge" / "xiaohe_phone_mcp.py"),
                 env=os.environ | private_paths(t), stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
             )
