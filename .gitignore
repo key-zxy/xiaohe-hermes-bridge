@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+.env
+.env.*
+*.env
+config.json
+*.log
+*.sock
+*.wav
+*.mp3
+*.apk
+build/
+dist/

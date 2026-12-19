@@ -1,0 +1,14 @@
+[Unit]
+Description=Xiaohe Hermes bridge (independent of the primary Hermes gateway)
+After=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=%h/.hermes/plugin-data/xiaohe-bridge/bridge.env
+ExecStart=%h/.local/bin/hermes xiaohe-bridge run --config %h/.hermes/plugin-data/xiaohe-bridge/config.json
+Restart=on-failure
+RestartSec=4
+UMask=0077
+
+[Install]
+WantedBy=default.target

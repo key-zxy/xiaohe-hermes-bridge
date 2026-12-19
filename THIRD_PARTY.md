@@ -1,0 +1,1 @@
+This project uses Hermes Agent plugin, session and audio interfaces and the official MCP SDK. Relay code includes work adapted from if-lensman/xiaoai-voice-bridge v0.1.0 (MIT). Upstream notice: LICENSES/xiaoai-voice-bridge-MIT.txt.

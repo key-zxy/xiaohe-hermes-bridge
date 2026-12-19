@@ -1,0 +1,5 @@
+name: xiaohe-hermes-bridge
+version: "0.1.0"
+description: On-demand Xiaohe Android voice and device-control bridge for Hermes.
+provides_tools: []
+provides_hooks: []
