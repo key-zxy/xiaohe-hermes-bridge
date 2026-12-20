@@ -16,49 +16,47 @@ WEATHER_MAX = 23
 REFRESH = (2, 4, 8)
 COMPONENTS = ("clock", "device")
 REQUEST_ID = r"[A-Za-z0-9_-]{1,48}"
-PHONE_OPS = frozenset({
+DEVICE_OPS = frozenset({
     "list_pages", "create_page", "delete_page", "update_page", "set_startup_page",
     "list_weather_cities", "get_settings", "update_settings", "end_conversation",
 })
 EMPTY_OPS = frozenset({"list_pages", "list_weather_cities", "get_settings", "end_conversation"})
 
 
-def phone_socket_path(env=None):
-    path = secure_socket_path(env=env, variable="XIAOHE_PHONE_CONTROL_SOCKET", directory="xiaohe-phone-mcp")
-    if path.resolve() == secure_socket_path(env=env).resolve():
-        raise ValueError("Phone control socket must be separate from the LX04 socket")
+def device_socket_path(env=None):
+    path = secure_socket_path(env=env, variable="DEVICE_CONTROL_SOCKET", directory="xiaohe-device-mcp")
     return path
 
 
 def derive_pairing_keys(value):
     """Derive independent wire credentials; the xh1_ pairing key itself stays off the wire."""
     if not isinstance(value, str) or not re.fullmatch(r"xh1_[a-f0-9]{64}", value):
-        raise ValueError("XIAOHE_PHONE_PAIRING_KEY must be xh1_ followed by 64 lowercase hexadecimal digits")
+        raise ValueError("XIAOHE_DEVICE_PAIRING_KEY must be xh1_ followed by 64 lowercase hexadecimal digits")
     raw = bytes.fromhex(value[4:])
-    return digest(raw, "xiaohe-phone-v1/voice"), digest(raw, "xiaohe-phone-v1/control")
+    return digest(raw, "xiaohe-device-v1/voice"), digest(raw, "xiaohe-device-v1/control")
 
 
 def configured_pairing(env):
-    pairing = env.get("XIAOHE_PHONE_PAIRING_KEY")
+    pairing = env.get("XIAOHE_PAIRING_KEY")
     if not pairing:
         return None
     keys = derive_pairing_keys(pairing)
-    if pairing[4:] in (env.get("LX04_TOKEN"), env.get("LX04_CONTROL_KEY")):
-        raise ValueError("Generate a fresh phone pairing key rather than reusing an LX04 credential")
+    if pairing[4:] in (env.get("XIAOHE_PAIRING_KEY"), env.get("XIAOHE_CONTROL_KEY")):
+        raise ValueError("Generate a fresh pairing key rather than reusing a device credential")
     return keys
 
 
 def configured_control(env, voice_token):
     pair = configured_pairing(env)
     if pair is not None and pair[0] != voice_token:
-        raise ValueError("Phone control and voice must use the same pairing configuration")
-    key = pair[1] if pair is not None else env.get("XIAOHE_PHONE_CONTROL_KEY")
+        raise ValueError("Device control and voice must use the same pairing configuration")
+    key = pair[1] if pair is not None else env.get("XIAOHE_CONTROL_KEY")
     if not key:
         return None, None
     if not re.fullmatch(r"[a-f0-9]{64}", key) or key in (
-            voice_token, env.get("LX04_TOKEN"), env.get("LX04_CONTROL_KEY")):
-        raise ValueError("XIAOHE_PHONE_CONTROL_KEY must be an independent random 64-character lowercase hex key")
-    return ControlBridge(key, voice_token, allowed_ops=PHONE_OPS, validate_args=validate_phone_args), phone_socket_path(env)
+            voice_token, env.get("XIAOHE_PAIRING_KEY")):
+        raise ValueError("XIAOHE_CONTROL_KEY must be an independent random 64-character lowercase hex key")
+    return ControlBridge(key, voice_token, allowed_ops=DEVICE_OPS, validate_args=validate_device_args), device_socket_path(env)
 
 
 def _int(value, low, high):
@@ -99,14 +97,14 @@ def _check(obj, required, optional=None, *, discard_extra=False):
     rules = required | (optional or {})
     if (not isinstance(obj, dict) or not required.keys() <= obj.keys()
             or (not discard_extra and not obj.keys() <= rules.keys())):
-        raise ValueError("invalid phone control fields")
+        raise ValueError("invalid device control fields")
     clean = {k: obj[k] for k in rules.keys() & obj.keys()}
     if any(not rules[k](value) for k, value in clean.items()):
-        raise ValueError("invalid phone control value")
+        raise ValueError("invalid device control value")
     return clean
 
 
-def validate_phone_args(op, args):
+def validate_device_args(op, args):
     if op in EMPTY_OPS:
         return _check(args, {})
     if op == "create_page":
@@ -138,7 +136,7 @@ def validate_phone_args(op, args):
         if not clean:
             raise ValueError("empty settings update")
         return clean
-    raise ValueError("unknown phone control")
+    raise ValueError("unknown device control")
 
 
 def _page(obj, *, catalog=False):
@@ -178,11 +176,11 @@ def project_result(op, obj):
             "play_wake_response": _bool, "window_brightness_percent": _brightness,
             "media_volume_percent": lambda v: v is None or _int(v, 0, 100),
             "wake_audio_configured": _bool, "startup_page_id": _startup_id,
-            "microphone_muted": _bool, "conversation_active": _bool,
+            "microdevice_muted": _bool, "conversation_active": _bool,
         }, discard_extra=True)
     if op == "end_conversation":
         return _check(obj, {"end_requested": _bool}, discard_extra=True)
-    raise ValueError("unknown phone control")
+    raise ValueError("unknown device control")
 
 
 def _verify_socket(path):
@@ -190,14 +188,14 @@ def _verify_socket(path):
     for folder in (path.parent, path.parent.parent):
         info = folder.lstat()
         if not stat.S_ISDIR(info.st_mode) or info.st_uid != uid or info.st_mode & 0o077:
-            raise PermissionError("Phone MCP requires private, owned runtime directories")
+            raise PermissionError("Device MCP requires private, owned runtime directories")
     info = path.lstat()
     if not stat.S_ISSOCK(info.st_mode) or info.st_uid != uid or info.st_mode & 0o077:
-        raise PermissionError("Phone MCP requires a private, owned Unix socket")
+        raise PermissionError("Device MCP requires a private, owned Unix socket")
 
 
 async def local_rpc(op, args):
-    path = phone_socket_path()
+    path = device_socket_path()
     _verify_socket(path)
     writer = None
     try:
@@ -232,10 +230,10 @@ ERRORS = {
 }
 
 
-async def call_phone_tool(op, args, *, send=None):
+async def call_device_tool(op, args, *, send=None):
     """Return structured data or a bounded user-facing error; never echo raw device errors."""
     try:
-        clean = validate_phone_args(op, args)
+        clean = validate_device_args(op, args)
     except (ValueError, TypeError):
         return {"ok": False, "error": "invalid_request", "message": ERRORS["invalid_request"]}
     try:

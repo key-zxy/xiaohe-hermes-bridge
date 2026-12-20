@@ -22,6 +22,8 @@ PUBLIC_TOOLS = frozenset({
     "xiaohe_list_weather_cities",
 })
 PUBLIC_TOOLS |= frozenset(("mcp__speaker__" + x) for x in ("xiaohe_public_clock", "xiaohe_public_weather", "xiaohe_get_connection", "xiaohe_get_status", "xiaohe_get_settings", "xiaohe_list_weather_cities", "xiaohe_end_conversation", "xiaohe_set_media_volume", "xiaohe_set_brightness", "xiaohe_web_search", "xiaohe_read_tasks", "xiaohe_read_history", "xiaohe_recall_memory"))
+# Generic voice profile exposes only this separate, no-argument current-session action.
+PUBLIC_TOOLS |= frozenset({"mcp__speaker__end_conversation"})
 RPC_METHODS = frozenset({"session.resume", "prompt.submit", "prompt.receipt", "prompt.cancel"})
 BUSY = "小赫正在处理上一轮，请等一下。"
 FAIL = "暂时无法确认这轮对话的结果，没有重复执行。"
@@ -327,7 +329,7 @@ class SpeakerGateway:
 
     async def turn(self,user,bridge=None,*,still_current=lambda:True,on_phase=None):
         # Inputs selected for existing offline/private tools never go to this
-        # public adapter. Through LX04 the caller owns that prior routing.
+        # public adapter. Through the selected device the caller owns that prior routing.
         if type(user) is not str or not user.strip() or not still_current():
             return GatewayDecision(outcome="cancelled" if not still_current() else "empty")
         if self._active is not None:

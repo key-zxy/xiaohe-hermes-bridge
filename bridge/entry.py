@@ -40,25 +40,24 @@ async def run_bridge(cfg, env):
     home=home_dir()
     configure_imports(home)
     from agent.secret_scope import build_profile_secret_scope, set_secret_scope, reset_secret_scope
-    from lx04_relay import launch
+    from device_relay import launch
     from xiaohe_control_bridge import ControlBridge
-    from xiaohe_phone_control import PHONE_OPS,validate_phone_args
+    from device_control import DEVICE_OPS,validate_device_args
+    from multi_device_session import MultiDeviceCoordinator
     from xiaohe_native_audio import InstalledWebAppAudio
     from configured_audio import ConfiguredAudio
     from model_config import ConfiguredSpeaker
     token,key=cfg.credentials(env)
     if key is None:
         control=None
-    elif cfg.mode=="phone":
-        control=ControlBridge(key,token,allowed_ops=PHONE_OPS,validate_args=validate_phone_args)
     else:
-        control=ControlBridge(key,token)
+        control=ControlBridge(key,token,allowed_ops=DEVICE_OPS,validate_args=validate_device_args)
     scope=set_secret_scope(build_profile_secret_scope(home),profile_home=str(home))
     try:
         inherited=InstalledWebAppAudio(home)
         audio=ConfiguredAudio(inherited,cfg.stt,cfg.tts,environ=env)
-        root=Path("/run/user")/str(os.getuid())/"xiaohephone"
-        session=ConfiguredSpeaker(root,home,model=cfg.model,environ=env)
+        root=Path("/run/user")/str(os.getuid())/"xiaohe-device"
+        session=ConfiguredSpeaker(root,home,model=cfg.model,environ=env,exit_instruction=cfg.exit_instruction)
         try:
             await session.__aenter__()
             async with AsyncExitStack() as stack:
@@ -66,12 +65,17 @@ async def run_bridge(cfg, env):
                     local=await control.run_local(cfg.socket_path())
                     await stack.enter_async_context(local)
                     stack.callback(control.disconnect)
+                coordinator = MultiDeviceCoordinator() if env.get("XIAOHE_MULTI_DEVICE") == "1" else None
+                allow_peers = None
+                if coordinator is not None:
+                    raw_peers = env.get("XIAOHE_MULTI_DEVICE_PEERS", cfg.peer)
+                    allow_peers = frozenset(x.strip() for x in raw_peers.split(",") if x.strip())
                 listener=await launch(cfg.bind,cfg.port,cfg.peer,token,audio,control=control,voice_local=False,
+                                      coordinator=coordinator,allow_peers=allow_peers,
                                       native_audio=audio,semantic_factory=lambda:session,
-                                      threshold=350 if cfg.mode=="phone" else 400,
-                                      gain=2.0 if cfg.mode=="phone" else 12.0)
+                                      **cfg.capture_parameters())
                 await stack.enter_async_context(listener)
-                print(f"Xiaohe bridge ready ({cfg.mode}, {cfg.name})",flush=True)
+                print(f"Xiaohe bridge ready ({cfg.transport}, {cfg.name})",flush=True)
                 await listener.serve_forever()
         finally:
             await session.__aexit__(None,None,None)
@@ -82,16 +86,9 @@ async def run_bridge(cfg, env):
 def run_mcp(cfg):
     if not cfg.allow_control:raise ValueError("Enable relay.allow_control before launching MCP")
     if not hasattr(os,"getuid"):raise RuntimeError("MCP requires a Linux private Unix socket")
-    if cfg.mode=="phone":
-        os.environ["XIAOHE_PHONE_CONTROL_SOCKET"]=str(cfg.socket_path())
-        from xiaohe_phone_mcp import main as serve_stdio
-        asyncio.run(serve_stdio())
-    else:
-        os.environ["LX04_CONTROL_SOCKET"]=str(cfg.socket_path())
-        from xiaohe_mcp import mcp
-        mcp.run(transport="stdio")
-
-
+    os.environ["DEVICE_CONTROL_SOCKET"]=str(cfg.socket_path())
+    from device_mcp import main as serve_stdio
+    asyncio.run(serve_stdio())
 def main(argv=None):
     ap=argparse.ArgumentParser(prog="hermes xiaohe-bridge")
     ap.add_argument("command",choices=("run","doctor","mcp"))

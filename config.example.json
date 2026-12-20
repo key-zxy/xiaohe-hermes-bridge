@@ -1,15 +1,19 @@
 {
-  "schema": 1,
+  "schema": 2,
   "relay": {
-    "name": "phone",
-    "mode": "phone",
+    "name": "home-device",
+    "transport": "tcp",
+    "profile": "android",
     "bind": "192.168.1.10",
     "peer": "192.168.1.20",
     "port": 18879,
-    "pairing_key_env": "XIAOHE_PHONE_PAIRING_KEY",
+    "pairing_key_env": "XIAOHE_PAIRING_KEY",
+    "auth_scheme": "derived",
     "allow_control": true
   },
   "model": { "backend": "inherit" },
   "stt": { "backend": "inherit" },
-  "tts": { "backend": "inherit" }
+  "tts": { "backend": "inherit" },
+  "audio": { "profile": "android", "gain": 2.0, "end_silence_ms": 650 },
+  "dialogue": { "exit_instruction": "" }
 }

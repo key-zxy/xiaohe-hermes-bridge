@@ -1,4 +1,4 @@
-"""Opt-in companion to lx04_relay.py; Android dials the existing LAN listener."""
+"""Opt-in companion to the device relay; Android dials the LAN listener."""
 import asyncio
 import base64
 import contextlib
@@ -18,10 +18,11 @@ OPS = {
 }
 
 
-def secure_socket_path(*, env=None, variable="LX04_CONTROL_SOCKET", directory="xiaohe-mcp"):
+def secure_socket_path(*, env=None, variable="DEVICE_CONTROL_SOCKET", directory="xiaohe-mcp"):
     env = os.environ if env is None else env
     value = env.get(variable)
-    path = Path(value) if value else Path("/run/user") / str(os.getuid()) / directory / "device.sock"
+    uid = os.getuid() if hasattr(os, "getuid") else os.getpid()
+    path = Path(value) if value else Path("/run/user") / str(uid) / directory / "device.sock"
     if not path.is_absolute() or path.name != "device.sock":
         raise ValueError("Require an absolute private socket path named device.sock")
     return path

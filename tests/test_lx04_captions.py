@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
-import lx04_relay as r
+import device_relay as r
 
 
 class Preview:
@@ -94,7 +94,9 @@ class Captions(unittest.IsolatedAsyncioTestCase):
                         if test(update):
                             return update
 
-            await send(r.HELLO, dict(version=1,rate=16000,channels=2,token="fixture",captions=captions))
+            await send(r.HELLO, dict(version=2,rate=16000,channels=2,token="fixture",captions=captions,
+                                    device_id="fixture-speaker",wake_id="wake-1",wake_confidence=.9,
+                                    profile="generic",capabilities=["voice"]))
             await receive(lambda p:p.get("state")=="listening")
             voiced=b"".join(struct.pack("<hh",x,x) for x in
                             (round(5000*math.sin(2*math.pi*440*i/16000)) for i in range(320)))

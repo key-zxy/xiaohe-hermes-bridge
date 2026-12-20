@@ -9,8 +9,7 @@ from xiaohe_native_live import ManagedSpeaker
 
 _LOCAL_KEY = "no-key-required"
 _RESERVED = frozenset({
-    "XIAOHE_PHONE_PAIRING_KEY", "XIAOHE_PHONE_TOKEN", "XIAOHE_PHONE_CONTROL_KEY",
-    "LX04_TOKEN", "LX04_CONTROL_KEY", "HERMES_GATEWAY_TOKEN", "HERMES_API_TOKEN",
+    "XIAOHE_PAIRING_KEY", "XIAOHE_CONTROL_KEY", "HERMES_GATEWAY_TOKEN", "HERMES_API_TOKEN",
     "HERMES_BROWSER_TOKEN", "HERMES_GATEWAY_TICKET", "HERMES_TICKET",
 })
 
@@ -76,7 +75,7 @@ def _credential(value):
             or any(ord(c) < 33 or ord(c) > 126 for c in value)):
         raise SettingsError("Model credentials must be a non-empty API token")
     if value.startswith("xh1_"):
-        raise SettingsError("The phone pairing key is not a model API token")
+        raise SettingsError("The device pairing key is not a model API token")
     return value
 
 
@@ -108,17 +107,17 @@ def _resolve(requested, target_model):
 
 
 class ConfiguredSpeaker(ManagedSpeaker):
-    """Only the model route changes. Session, gateway and tool catalog stay isolated and tool-free."""
+    """The configured model sees only the current speaker session’s end_conversation tool."""
 
-    def __init__(self, root, source_home, *, model=None, environ=None):
-        super().__init__(root, None, source_home, tool_less=True)
+    def __init__(self, root, source_home, *, model=None, environ=None, exit_instruction=""):
+        super().__init__(root, None, source_home, tool_less=True, end_only=True, exit_instruction=exit_instruction)
         self._model_cfg = validate_model_config(model)
         self._model_env = os.environ if environ is None else environ
 
     def _model(self):
         cfg = self._model_cfg
         if cfg["backend"] == "inherit":
-            # Keep an already configured owner's route (including legacy local transports).
+            # Keep an already configured owner's route (including existing local transports).
             # Resolver exceptions can include endpoint/credential details; never pass them on.
             try:
                 model, endpoint, key = super()._model()

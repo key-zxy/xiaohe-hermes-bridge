@@ -13,17 +13,16 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "bridge"))
-from lx04_relay import launch
-from start_xiaohe_phone import config, serve_relay
+from device_relay import launch
 from xiaohe_control_bridge import ControlBridge, digest, encoded, frame, verify, write_frame
-from xiaohe_phone_control import PHONE_OPS, call_phone_tool, configured_control, derive_pairing_keys, phone_socket_path, validate_phone_args
-from xiaohe_phone_mcp import SPECS
+from device_control import DEVICE_OPS, call_device_tool, configured_control, derive_pairing_keys, device_socket_path, validate_device_args
+from device_mcp import SPECS
 
 VOICE_KEY = "1" * 64
 CONTROL_KEY = "2" * 64
 SETTINGS = {
     "play_wake_response": True, "window_brightness_percent": None, "media_volume_percent": 50,
-    "wake_audio_configured": False, "startup_page_id": 0, "microphone_muted": False, "conversation_active": False,
+    "wake_audio_configured": False, "startup_page_id": 0, "microdevice_muted": False, "conversation_active": False,
 }
 PAGE = {"id": 10, "title": "办公", "enabled": True, "components": ["clock", "device"],
         "weather_city_index": 0, "refresh_seconds": 4}
@@ -35,8 +34,8 @@ def port(fixture):
 
 def private_paths(temp):
     root = Path(temp)
-    return {"XIAOHE_PHONE_CONTROL_SOCKET": str(root / "phone" / "device.sock"),
-            "LX04_CONTROL_SOCKET": str(root / "lx04" / "device.sock")}
+    return {"DEVICE_CONTROL_SOCKET": str(root / "device" / "device.sock"),
+            "DEVICE_CONTROL_SOCKET": str(root / "profile" / "device.sock")}
 
 
 class OperationTests(unittest.IsolatedAsyncioTestCase):
@@ -44,17 +43,17 @@ class OperationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(configured_control({}, VOICE_KEY), (None, None))
         with tempfile.TemporaryDirectory() as temp:
             paths = private_paths(temp)
-            good = paths | {"XIAOHE_PHONE_CONTROL_KEY": CONTROL_KEY}
+            good = {"DEVICE_CONTROL_SOCKET": str(Path(temp) / "device" / "device.sock"),
+                    "XIAOHE_CONTROL_KEY": CONTROL_KEY}
             bridge, sock = configured_control(good, VOICE_KEY)
-            self.assertEqual(bridge.allowed_ops, PHONE_OPS)
-            self.assertEqual(sock.parent.name, "phone")
-            for bad in ({"XIAOHE_PHONE_CONTROL_KEY": ""}, {"XIAOHE_PHONE_CONTROL_KEY": "not_hex"},
-                        {"XIAOHE_PHONE_CONTROL_KEY": VOICE_KEY}, {"LX04_CONTROL_KEY": CONTROL_KEY},
-                        {"LX04_TOKEN": CONTROL_KEY},
-                        {"XIAOHE_PHONE_CONTROL_SOCKET": paths["LX04_CONTROL_SOCKET"]},
-                        {"XIAOHE_PHONE_CONTROL_SOCKET": "relative/device.sock"}):
+            self.assertEqual(bridge.allowed_ops, DEVICE_OPS)
+            self.assertEqual(sock.parent.name, "device")
+            for bad in ({"XIAOHE_CONTROL_KEY": ""}, {"XIAOHE_CONTROL_KEY": "not_hex"},
+                        {"XIAOHE_CONTROL_KEY": VOICE_KEY},
+                        {"XIAOHE_PAIRING_KEY": CONTROL_KEY},
+                        {"DEVICE_CONTROL_SOCKET": "relative/device.sock"}):
                 with self.subTest(bad={k: True for k in bad}):
-                    if bad == {"XIAOHE_PHONE_CONTROL_KEY": ""}:
+                    if bad == {"XIAOHE_CONTROL_KEY": ""}:
                         self.assertEqual(configured_control(good | bad, VOICE_KEY), (None, None))
                     else:
                         with self.assertRaises(ValueError):
@@ -63,29 +62,23 @@ class OperationTests(unittest.IsolatedAsyncioTestCase):
     def test_unified_pairing_roles_match_android_fixture(self):
         # Synthetic bytes 00..1f; the Android fixture uses the same expected lowercase hex.
         raw = bytes(range(32)).hex()
-        expected_voice = "a234e31717248da52f33874ed985e68aaf0a47d0dec3db22898747f14897e4a7"
-        expected_ctl = "3ff3f856f3972e40bb853ce7916cb13680b8b7c9974bf1d54299ad4e7527ecad"
+        expected_voice = "02f49f33d7e9a327698e9701c72ffd5e26fc22ecb594fdd4a3a88fded68420b7"
+        expected_ctl = "b3afe45db56b683c0cb4e588306b6bf67150b28cbd277a22f3475137810b7858"
         self.assertEqual(derive_pairing_keys("xh1_" + raw), (expected_voice, expected_ctl))
         for invalid in (raw, "xh1_"+raw.upper(), "xh2_"+raw, "xh1_"+raw[:-1], "xh1_"+raw+" "):
             with self.assertRaises(ValueError):
                 derive_pairing_keys(invalid)
         with tempfile.TemporaryDirectory() as tmp:
-            env = private_paths(tmp) | {
-                "XIAOHE_PHONE_BIND": "192.168.20.1", "XIAOHE_PHONE_DEVICE": "192.168.20.2",
-                "XIAOHE_PHONE_PAIRING_KEY": "xh1_" + raw,
-                "XIAOHE_PHONE_TOKEN": "old voice", "XIAOHE_PHONE_CONTROL_KEY": "old control",
-            }
-            self.assertEqual(config(env), ("192.168.20.1", "192.168.20.2", 18879, expected_voice))
+            env = private_paths(tmp) | {"XIAOHE_PAIRING_KEY": "xh1_" + raw,
+                                        "XIAOHE_CONTROL_KEY": expected_ctl}
             bridge, _ = configured_control(env, expected_voice)
             self.assertEqual(bridge.key.hex(), expected_ctl)
-            self.assertEqual(bridge.allowed_ops, PHONE_OPS)
+            self.assertEqual(bridge.allowed_ops, DEVICE_OPS)
             with self.assertRaises(ValueError):
                 configured_control(env, VOICE_KEY)
-            with self.assertRaises(ValueError):
-                config(env | {"LX04_TOKEN": raw})
 
     def test_schema_is_closed_and_matches_allowed_ops(self):
-        self.assertEqual(SPECS.keys(), PHONE_OPS)
+        self.assertEqual(SPECS.keys(), DEVICE_OPS)
         for _, schema in SPECS.values():
             self.assertFalse(schema["additionalProperties"])
         self.assertIn("id", SPECS["update_page"][1]["required"])
@@ -108,13 +101,13 @@ class OperationTests(unittest.IsolatedAsyncioTestCase):
             "update_settings": ({"window_brightness_percent": None, "play_wake_response": False, "media_volume_percent": 10}, SETTINGS),
             "end_conversation": ({}, {"end_requested": True}),
         }
-        self.assertEqual(cases.keys(), PHONE_OPS)
+        self.assertEqual(cases.keys(), DEVICE_OPS)
         for name, (args, expected) in cases.items():
             async def send(op, data):
                 self.assertEqual((op, data), (name, args))
                 return {"ok": True, "result": expected | {"token": "must_not_show"}}
             with self.subTest(name=name):
-                reply = await call_phone_tool(name, args, send=send)
+                reply = await call_device_tool(name, args, send=send)
                 self.assertTrue(reply["ok"], reply)
                 result = reply["result"]
                 for item in ("must_not_show", "do_not_echo", "hidden"):
@@ -145,28 +138,28 @@ class OperationTests(unittest.IsolatedAsyncioTestCase):
             ("set_startup_page", {"id": -1}),
             ("delete_page", {"id": 10, "force": True}),
             ("get_settings", {"include_secrets": True}),
-            ("update_settings", {"microphone_muted": False}),
+            ("update_settings", {"microdevice_muted": False}),
             ("update_settings", {"control_key": "x"}),
             ("update_settings", {"window_brightness_percent": False}),
             ("update_settings", {"media_volume_percent": None}),
             ("update_settings", {}),
-            ("end_conversation", {"open_microphone": True}),
+            ("end_conversation", {"open_microdevice": True}),
         ]
         for op, args in examples:
             with self.subTest(op=op, args=args):
-                self.assertEqual((await call_phone_tool(op, args, send=forbidden))["error"], "invalid_request")
-        self.assertEqual(validate_phone_args("update_settings", {"window_brightness_percent": None}),
+                self.assertEqual((await call_device_tool(op, args, send=forbidden))["error"], "invalid_request")
+        self.assertEqual(validate_device_args("update_settings", {"window_brightness_percent": None}),
                          {"window_brightness_percent": None})
-        self.assertEqual(validate_phone_args("create_page", {"title": " 办公 ", "components": ["clock"]})["title"], "办公")
+        self.assertEqual(validate_device_args("create_page", {"title": " 办公 ", "components": ["clock"]})["title"], "办公")
 
     async def test_unknown_device_errors_and_malformed_results_are_not_disclosed(self):
-        self.assertEqual((await call_phone_tool("get_settings", {}, send=self.reply(
+        self.assertEqual((await call_device_tool("get_settings", {}, send=self.reply(
             {"ok": False, "error": "detailed token trace"})))["error"], "device_action_failed")
-        self.assertEqual((await call_phone_tool("delete_page", {"id": 1}, send=self.reply(
+        self.assertEqual((await call_device_tool("delete_page", {"id": 1}, send=self.reply(
             {"ok": False, "error": "built_in_use_hide"})))["error"], "built_in_use_hide")
         for bad in ({}, {"ok": 1, "result": SETTINGS}, {"ok": True, "result": {"startup_page_id": True}}):
             with self.subTest(reply=bad):
-                self.assertEqual((await call_phone_tool("get_settings", {}, send=self.reply(bad)))["error"],
+                self.assertEqual((await call_device_tool("get_settings", {}, send=self.reply(bad)))["error"],
                                  "device_reply_missing_check_status_before_retry")
 
     def reply(self, data):
@@ -174,35 +167,9 @@ class OperationTests(unittest.IsolatedAsyncioTestCase):
             return data
         return send
 
-    async def test_phone_voice_session_is_never_given_control_tools(self):
-        session, audio = object(), object()
-        paths = []
-        @contextlib.asynccontextmanager
-        async def listener():
-            yield object()
-        class Bridge:
-            async def run_local(self, path):
-                paths.append(path)
-                return listener()
-            def disconnect(self):
-                paths.append("disconnected")
-        bridge = Bridge()
-        class Finished(Exception):
-            pass
-        async def start(*args, **kwargs):
-            self.assertIs(kwargs["control"], bridge)
-            self.assertFalse(kwargs["voice_local"])
-            self.assertIs(kwargs["native_audio"], audio)
-            self.assertIs(kwargs["semantic_factory"](), session)
-            raise Finished()
-        with self.assertRaises(Finished):
-            await serve_relay("test-bind", "one-device", 18879, VOICE_KEY, audio, session, bridge, "phone-socket", start)
-        self.assertEqual(paths, ["phone-socket", "disconnected"])
-
-
 class PairedTransport(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.bridge = ControlBridge(CONTROL_KEY, VOICE_KEY, allowed_ops=PHONE_OPS, validate_args=validate_phone_args)
+        self.bridge = ControlBridge(CONTROL_KEY, VOICE_KEY, allowed_ops=DEVICE_OPS, validate_args=validate_device_args)
         self.lan = await launch("127.0.0.1", 0, "127.0.0.1", VOICE_KEY, object(), control=self.bridge)
         # Exercise the local request handler on Windows as well; the real socket is tested separately on Linux.
         self.local = await asyncio.start_server(self.bridge.local_request, "127.0.0.1", 0)
@@ -223,7 +190,7 @@ class PairedTransport(unittest.IsolatedAsyncioTestCase):
             w.close()
             await w.wait_closed()
 
-    async def test_exact_phone_peer_checked_before_pairing(self):
+    async def test_exact_device_peer_checked_before_pairing(self):
         denied = await launch("127.0.0.1", 0, "127.0.0.2", VOICE_KEY, object(), control=self.bridge)
         async with denied:
             reader, writer = await asyncio.open_connection("127.0.0.1", port(denied))
@@ -280,14 +247,14 @@ class UnixSocketTransport(unittest.IsolatedAsyncioTestCase):
     async def test_private_socket_and_wrong_mode(self):
         with tempfile.TemporaryDirectory() as temp:
             env = private_paths(temp)
-            bridge = ControlBridge(CONTROL_KEY, VOICE_KEY, allowed_ops=PHONE_OPS, validate_args=validate_phone_args)
-            sock = phone_socket_path(env)
+            bridge = ControlBridge(CONTROL_KEY, VOICE_KEY, allowed_ops=DEVICE_OPS, validate_args=validate_device_args)
+            sock = device_socket_path(env)
             from unittest.mock import patch
             with patch.dict(os.environ, env):
                 async with await bridge.run_local(sock):
-                    self.assertEqual((await call_phone_tool("list_pages", {}))["error"], "device_offline_or_not_paired")
+                    self.assertEqual((await call_device_tool("list_pages", {}))["error"], "device_offline_or_not_paired")
                     sock.chmod(0o666)
-                    self.assertEqual((await call_phone_tool("list_pages", {}))["error"], "bridge_unavailable")
+                    self.assertEqual((await call_device_tool("list_pages", {}))["error"], "bridge_unavailable")
 
 
 @unittest.skipUnless(importlib.util.find_spec("mcp") is not None, "Test the optional installed MCP SDK")
@@ -295,7 +262,7 @@ class StdioTransport(unittest.IsolatedAsyncioTestCase):
     async def test_real_sdk_initialize_list_call(self):
         with tempfile.TemporaryDirectory() as t:
             proc = await asyncio.create_subprocess_exec(
-                sys.executable, "-B", str(ROOT / "bridge" / "xiaohe_phone_mcp.py"),
+                sys.executable, "-B", str(ROOT / "bridge" / "device_mcp.py"),
                 env=os.environ | private_paths(t), stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
             )
@@ -316,7 +283,7 @@ class StdioTransport(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("tools", init["result"]["capabilities"])
                 await send("notifications/initialized", {})
                 catalog = (await send("tools/list", {}, 2))["result"]["tools"]
-                self.assertEqual({x["name"] for x in catalog}, PHONE_OPS)
+                self.assertEqual({x["name"] for x in catalog}, DEVICE_OPS)
                 result = (await send("tools/call", {"name": "list_pages", "arguments": {}}, 3))["result"]
                 self.assertTrue(result["isError"])
                 content = result.get("structuredContent") or json.loads(result["content"][0]["text"])

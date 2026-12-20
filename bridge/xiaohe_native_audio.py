@@ -318,7 +318,7 @@ class InstalledWebAppAudio(_AudioAdapter):
                 return
             cap = _resolve_max_text_length(_get_provider(cfg), cfg)
             run_total = 0
-            # LX04 gets a completed answer, not token deltas. Keep it in one
+            # configured device gets a completed answer, not token deltas. Keep it in one
             # provider request when it fits, so punctuation doesn't re-open TTS.
             for sentence in (text,):
                 cleaned = _strip_markdown_for_tts(sentence)
@@ -426,7 +426,7 @@ class InstalledWebAppAudio(_AudioAdapter):
             raise NativeAudioError("Unsupported local audio operation")
 
         try:
-            # The LX04 runtime invokes these blocking methods in its audio worker.
+            # The selected device profile invokes these blocking methods in its audio worker.
             asyncio.get_running_loop()
         except RuntimeError:
             pass

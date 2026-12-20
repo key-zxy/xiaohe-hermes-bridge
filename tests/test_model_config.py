@@ -31,7 +31,7 @@ class ModelConfigTests(unittest.TestCase):
         app = speaker({})
         self.assertTrue(app.tool_less)
         self.assertIsNone(app.bridge)
-        self.assertEqual(app.tools, frozenset())
+        self.assertEqual(app.tools, frozenset({"end_conversation"}))
         self.assertEqual(app.source_home, HOME.resolve())
         with patch.object(ManagedSpeaker, "_model", return_value=("existing", "http://legacy.example.test/v1", KEY)) as old:
             self.assertEqual(app._model(), ("existing", "http://legacy.example.test/v1", KEY))
@@ -69,7 +69,7 @@ class ModelConfigTests(unittest.TestCase):
             with self.subTest(url_type=urls.index(url)), self.assertRaises(SettingsError) as error:
                 validate_model_config(HTTP | {"base_url": url})
             self.assertNotIn("private-token", str(error.exception))
-        for name in ("HERMES_GATEWAY_TICKET", "HERMES_WEBAPP_TOKEN", "XIAOHE_PHONE_PAIRING_KEY", "inline-secret"):
+        for name in ("HERMES_GATEWAY_TICKET", "HERMES_WEBAPP_TOKEN", "XIAOHE_PAIRING_KEY", "inline-secret"):
             with self.assertRaises(SettingsError):
                 validate_model_config(HTTP | {"api_key_env": name})
         for obj in ({"backend": "inherit", "model": "m"}, HERMES | {"provider": "auto"}, HERMES | {"provider": "custom"},

@@ -21,10 +21,10 @@ from dataclasses import dataclass, field
 # The bridge entry point historically loads bridge modules directly. Also
 # support package imports for tests and standalone tooling.
 if __package__:
-    from .lx04_relay import post
+    from .device_relay import post
     from .xiaohe_native_audio import NativeAudioError, PCM_LIMIT, SPEAK_LIMIT, WAV_LIMIT, _normalize_pcm, _wav
 else:
-    from lx04_relay import post
+    from device_relay import post
     from xiaohe_native_audio import NativeAudioError, PCM_LIMIT, SPEAK_LIMIT, WAV_LIMIT, _normalize_pcm, _wav
 
 

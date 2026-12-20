@@ -1,4 +1,4 @@
-"""Local LX04 protocol v1 relay for Hermes. Python 3.10+; ffmpeg for non-native TTS."""
+"""Generic device protocol v2 relay for Hermes. Python 3.10+; ffmpeg for non-native TTS."""
 import asyncio
 import base64
 import contextlib
@@ -106,10 +106,10 @@ def endpoint(value):
 
 class Hermes:
     def __init__(self, env):
-        self.local = env.get("LX04_AUDIO_BACKEND", "http") == "local"
-        self.stt = None if self.local else endpoint(env["LX04_STT_URL"])
-        self.agent = endpoint(env["LX04_RESPONSES_URL"])
-        self.tts = None if self.local else endpoint(env["LX04_TTS_URL"])
+        self.local = env.get("DEVICE_AUDIO_BACKEND", "http") == "local"
+        self.stt = None if self.local else endpoint(env["DEVICE_STT_URL"])
+        self.agent = endpoint(env["DEVICE_RESPONSES_URL"])
+        self.tts = None if self.local else endpoint(env["DEVICE_TTS_URL"])
         self.audio_lock = threading.Lock()
         if self.local:
             # Use the running project's own Hermes venv/source and explicitly
@@ -122,19 +122,19 @@ class Hermes:
                 from tools.transcription_tools import transcribe_recording
             from tools.tts_tool import text_to_speech_tool
             self.local_stt, self.local_tts = transcribe_recording, text_to_speech_tool
-        self.stt_mode = env.get("LX04_STT_MODE", "json")
+        self.stt_mode = env.get("DEVICE_STT_MODE", "json")
         if self.stt_mode not in ("json", "multipart"):
-            raise ValueError("LX04_STT_MODE must be json or multipart")
-        self.field = env.get("LX04_STT_FIELD", "file")
+            raise ValueError("DEVICE_STT_MODE must be json or multipart")
+        self.field = env.get("DEVICE_STT_FIELD", "file")
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", self.field):
             raise ValueError("invalid multipart field")
         self.audio_headers = {}
         self.agent_headers = {}
-        if env.get("LX04_AUDIO_KEY"):
-            self.audio_headers["Authorization"] = "Bearer " + env["LX04_AUDIO_KEY"]
-        if env.get("LX04_AUDIO_COOKIE"):
-            self.audio_headers["Cookie"] = env["LX04_AUDIO_COOKIE"]
-        key = env.get("LX04_HERMES_KEY")
+        if env.get("DEVICE_AUDIO_KEY"):
+            self.audio_headers["Authorization"] = "Bearer " + env["DEVICE_AUDIO_KEY"]
+        if env.get("DEVICE_AUDIO_COOKIE"):
+            self.audio_headers["Cookie"] = env["DEVICE_AUDIO_COOKIE"]
+        key = env.get("DEVICE_HERMES_KEY")
         if not key and self.local:
             from agent.secret_scope import get_secret
             key = get_secret("API_SERVER_KEY")
@@ -146,16 +146,16 @@ class Hermes:
             self.agent_headers["Authorization"] = "Bearer " + key
         if self.local and not key:
             raise ValueError("missing profile API_SERVER_KEY")
-        self.model = env.get("LX04_HERMES_MODEL", "hermes")
-        self.ffmpeg = env.get("LX04_FFMPEG", "ffmpeg")
-        self.stt_timeout = float(env.get("LX04_STT_TIMEOUT", "25"))
-        self.llm_timeout = float(env.get("LX04_LLM_TIMEOUT", "70"))
-        self.tts_timeout = float(env.get("LX04_TTS_TIMEOUT", "30"))
+        self.model = env.get("DEVICE_HERMES_MODEL", "hermes")
+        self.ffmpeg = env.get("DEVICE_FFMPEG", "ffmpeg")
+        self.stt_timeout = float(env.get("DEVICE_STT_TIMEOUT", "25"))
+        self.llm_timeout = float(env.get("DEVICE_LLM_TIMEOUT", "70"))
+        self.tts_timeout = float(env.get("DEVICE_TTS_TIMEOUT", "30"))
 
     def transcribe(self, pcm):
         wav = wav_bytes(pcm)
         if self.local:
-            with self.audio_lock, tempfile.TemporaryDirectory(prefix="lx04-voice-") as d:
+            with self.audio_lock, tempfile.TemporaryDirectory(prefix="xiaohe-voice-") as d:
                 path = Path(d, "speech.wav")
                 path.write_bytes(wav)
                 obj = self.local_stt(str(path))
@@ -169,7 +169,7 @@ class Hermes:
                                 base64.b64encode(wav).decode(), "mime_type": "audio/wav"},
                                 self.audio_headers, self.stt_timeout)
         else:
-            boundary = "LX04" + uuid.uuid4().hex
+            boundary = "XIAOHE" + uuid.uuid4().hex
             begin = (f'--{boundary}\r\nContent-Disposition: form-data; name="{self.field}"; '
                      'filename="speech.wav"\r\nContent-Type: audio/wav\r\n\r\n').encode()
             end = f"\r\n--{boundary}--\r\n".encode()
@@ -181,7 +181,7 @@ class Hermes:
         return str(obj.get("transcript") or obj.get("text") or "").strip()[:1600]
 
     def reply(self, text, previous):
-        if os.environ.get("LX04_VOICE_LOCAL_CONTROLS") == "1":
+        if os.environ.get("DEVICE_VOICE_LOCAL_CONTROLS") == "1":
             from xiaohe_voice_chat import VoiceChat
             if not hasattr(self, "_speaker_chat"):
                 self._speaker_chat = VoiceChat(timeout=self.llm_timeout)
@@ -200,7 +200,7 @@ class Hermes:
 
     def speak(self, text):
         if self.local:
-            with self.audio_lock, tempfile.TemporaryDirectory(prefix="lx04-voice-") as d:
+            with self.audio_lock, tempfile.TemporaryDirectory(prefix="xiaohe-voice-") as d:
                 folder = Path(d).resolve()
                 obj = self.local_tts(text, output_path=str(folder / "response.mp3"))
                 if isinstance(obj, str):
@@ -298,8 +298,22 @@ class VAD:
                 self.quiet = self.high = self.recent_voiced = 0
         return results
 
+async def send_desktop_exit(control):
+    """Use the same allowlisted device operation as the local MCP end_conversation."""
+    device = getattr(control, "device", None)
+    if device is None or device.done.is_set():
+        return False
+    try:
+        args = control.admit("end_conversation", {})
+        result = await asyncio.wait_for(device.call("end_conversation", args), .65)
+        return isinstance(result, dict) and result.get("ok") is True
+    except (ValueError, OSError, ConnectionError, asyncio.TimeoutError, asyncio.IncompleteReadError):
+        return False
+
+
 async def conversation(reader, writer, token, backend, *, threshold=400, silence=.65,
-                       gain=12.0, channel=0, idle=40, initial=None, control=None, voice_local=False, native_audio=None, semantic_factory=None):
+                       gain=12.0, channel=0, idle=40, initial=None, control=None, voice_local=False, native_audio=None, semantic_factory=None,
+                       coordinator=None):
     from xiaohe_voice_fast import audio_parts
     from contextlib import aclosing
     send_lock = asyncio.Lock()
@@ -345,11 +359,41 @@ async def conversation(reader, writer, token, backend, *, threshold=400, silence
     if kind != HELLO or len(body) > 2048:
         return
     hello = json.loads(body)
-    if (hello.get("version"), hello.get("rate"), hello.get("channels")) != (1, 16000, 2):
+    if (hello.get("version"), hello.get("rate"), hello.get("channels")) != (2, 16000, 2):
         return
     if not hmac.compare_digest(str(hello.get("token", "")).encode(), token.encode()):
         return
+    device_id = hello.get("device_id")
+    wake_id = hello.get("wake_id")
+    profile = hello.get("profile")
+    capabilities = hello.get("capabilities")
+    confidence = hello.get("wake_confidence")
+    if (not isinstance(device_id, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,96}", device_id)
+            or not isinstance(wake_id, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,96}", wake_id)
+            or not isinstance(profile, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,48}", profile)
+            or not isinstance(capabilities, list) or not capabilities
+            or any(not isinstance(x, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,48}", x) for x in capabilities)
+            or not isinstance(confidence, (int, float)) or not math.isfinite(float(confidence))
+            or not 0.0 <= float(confidence) <= 1.0):
+        await send(STATUS, {"type": "protocol_error", "status": "PROTOCOL_ERROR",
+                            "reason": "missing_or_invalid_device_identity"})
+        return
     captions = hello.get("captions") is True
+    # In coordinated mode every connection must identify itself.  The wake
+    # detector starts the connection, so arbitration happens before the first
+    # audio frame is accepted and losing devices can render a clear state.
+    if coordinator is not None:
+        if device_id not in coordinator.devices:
+            coordinator.register(device_id, name=device_id, capabilities=capabilities)
+        candidate = coordinator.wake_candidate(device_id, wake_id=wake_id,
+                                               confidence=float(confidence))
+        if candidate.kind != "LEASE_GRANTED":
+            await send(STATUS, {"type": "ui", "state": "other_device_responded",
+                                "status": "OTHER_DEVICE_RESPONDED",
+                                "session": candidate.session_id,
+                                "owner_device_id": candidate.owner_device_id})
+            return
+        session = candidate.session_id
     opener = getattr(native_audio, "open_caption_preview", None) if captions else None
 
     async def caption(text, final=False):
@@ -390,11 +434,11 @@ async def conversation(reader, writer, token, backend, *, threshold=400, silence
             try:
                 preview = opener(on_partial)
             except Exception as exc:
-                print("LX04 caption preview unavailable:", type(exc).__name__, flush=True)
+                print("XIAOHE caption preview unavailable:", type(exc).__name__, flush=True)
         if preview is not None and pcm:
             preview.push_audio(pcm)
 
-    await send(STATUS, {"type": "ready"})
+    await send(STATUS, {"type": "ready", "protocol": "xiaohe-device-v2", "session": session})
     await show("listening")
 
     async def stop_native_turn():
@@ -428,11 +472,6 @@ async def conversation(reader, writer, token, backend, *, threshold=400, silence
                     await show("listening")
                 return
             current["status"] = "thinking"
-            if (not voice_local and user.strip("。！？!?. ") in {"再见", "结束对话", "不聊了"}):
-                await show("standby")
-                await send(END)
-                writer.close()
-                return
             if captions:
                 await caption(user, final=True)
             await show("thinking")
@@ -511,7 +550,7 @@ async def conversation(reader, writer, token, backend, *, threshold=400, silence
             raise
         except Exception as exc:
             if gen == generation:
-                print("LX04 turn error:", type(exc).__name__, flush=True)
+                print("XIAOHE turn error:", type(exc).__name__, flush=True)
                 ack = None
                 resume_at = time.monotonic() + .25
                 await send(RESET)
@@ -614,14 +653,15 @@ async def conversation(reader, writer, token, backend, *, threshold=400, silence
         await asyncio.gather(*(x for x in (task, watchdog, frame_reader, explicit_stop) if x is not None),
                              return_exceptions=True)
 
-async def launch(bind, port, speaker, token, backend, *, control=None, voice_local=False, **options):
+async def launch(bind, port, speaker, token, backend, *, control=None, voice_local=False,
+                 coordinator=None, allow_peers=None, **options):
     busy = False
     async def handle(reader, writer):
         nonlocal busy
         active = False
         try:
             peer = writer.get_extra_info("peername")
-            if not peer or peer[0] != speaker:
+            if not peer or (allow_peers is None and peer[0] != speaker) or (allow_peers is not None and peer[0] not in allow_peers):
                 return
             initial = None
             if control is not None:
@@ -630,14 +670,15 @@ async def launch(bind, port, speaker, token, backend, *, control=None, voice_loc
                 if initial[0] == KIND:
                     await control.accept(reader, writer, initial[1])
                     return
-            if busy:
+            if busy and coordinator is None:
                 return
             busy = active = True
-            await conversation(reader, writer, token, backend, initial=initial, control=control, voice_local=voice_local, **options)
+            await conversation(reader, writer, token, backend, initial=initial, control=control, voice_local=voice_local,
+                               coordinator=coordinator, **options)
         except (asyncio.TimeoutError, asyncio.IncompleteReadError, ConnectionError):
             pass
         except Exception as exc:
-            print("LX04 session error:", type(exc).__name__, flush=True)
+            print("XIAOHE session error:", type(exc).__name__, flush=True)
         finally:
             if active:
                 busy = False
@@ -645,70 +686,3 @@ async def launch(bind, port, speaker, token, backend, *, control=None, voice_loc
             with contextlib.suppress(ConnectionError):
                 await writer.wait_closed()
     return await asyncio.start_server(handle, bind, port)
-
-async def main():
-    env = os.environ
-    token = env["LX04_TOKEN"]
-    if not re.fullmatch(r"[0-9a-f]{64}", token):
-        raise SystemExit("LX04_TOKEN must be a random 64-character lowercase hex token")
-    bind, speaker = env["LX04_LISTEN"], env["LX04_DEVICE_IP"]
-    import ipaddress
-    private = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
-    if not all(any(ipaddress.ip_address(ip) in ipaddress.ip_network(net) for net in private)
-               for ip in (bind, speaker)):
-        raise SystemExit("Use specific private IPv4 addresses; never expose relay to WAN")
-    port = int(env.get("LX04_PORT", "18878"))
-    with contextlib.ExitStack() as stack:
-        if env.get("LX04_AUDIO_BACKEND") == "local":
-            from agent.secret_scope import build_profile_secret_scope, set_secret_scope, reset_secret_scope
-            home = Path(env["HERMES_HOME"]).expanduser().resolve()
-            scope = set_secret_scope(build_profile_secret_scope(home), profile_home=str(home))
-            stack.callback(reset_secret_scope, scope)
-        control = None
-        local = None
-        if env.get("LX04_CONTROL_KEY"):
-            from xiaohe_control_bridge import ControlBridge, secure_socket_path
-            control = ControlBridge(env["LX04_CONTROL_KEY"], token)
-            local = await control.run_local(secure_socket_path())
-            stack.callback(local.close)
-        voice_local = env.get("LX04_VOICE_LOCAL_CONTROLS") == "1"
-        candidate = None
-        audio = None
-        if env.get("LX04_NATIVE_VOICE") == "1":
-            from xiaohe_native_live import ManagedSpeaker
-            from xiaohe_native_audio import InstalledWebAppAudio
-            if not voice_local or control is None or not env.get("HERMES_HOME"):
-                raise RuntimeError("native speaker requires the existing device ACL and voice profile")
-            home=Path(env["HERMES_HOME"]).expanduser().resolve()
-            candidate=ManagedSpeaker(Path("/run/user") / str(os.getuid()) / "lx04native", control, home)
-            try:
-                await candidate.__aenter__()
-            except BaseException:
-                await candidate.__aexit__()
-                raise
-            audio=InstalledWebAppAudio(home)
-            print("LX04 native Hermes isolated session and exact tool catalog ready", flush=True)
-        try:
-            await serve_device(bind, port, speaker, token, (audio if audio else Hermes(env)),
-                               control, voice_local, candidate, env)
-        finally:
-            if candidate is not None:
-                await candidate.__aexit__()
-
-async def serve_device(bind, port, speaker, token, backend, control, voice_local, candidate, env):
-        srv = await launch(bind, port, speaker, token, backend, control=control, voice_local=voice_local,
-                           native_audio=backend if candidate else None,
-                           semantic_factory=(lambda: candidate) if candidate else None,
-                           threshold=int(env.get("LX04_VAD_RMS", "400")),
-                           silence=float(env.get("LX04_VAD_SILENCE", ".65")),
-                           gain=float(env.get("LX04_MIC_GAIN", "12")),
-                           channel=int(env.get("LX04_MIC_CHANNEL", "0")))
-        print(f"LX04 private relay listening on {bind}:{port}", flush=True)
-        async with srv:
-            await srv.serve_forever()
-
-if __name__ == "__main__":
-    try:
-        asyncio.run(main())
-    except KeyboardInterrupt:
-        pass
